@@ -6,11 +6,14 @@ pub enum Mode {
     Auto,
 }
 
-/// 厂商已下线签到功能的产品（2026-11 用户实测确认）：
-/// 灵镜 / 秒哒 / Qoder 都不再提供每日签到/领取。
+/// 厂商已下线签到功能的产品：
+/// 秒哒 / Qoder 不再提供每日签到/领取。
 /// 保留适配器与界面入口（显示「已下线」）——万一厂商重启活动，删掉列表里的 id 即可恢复，
-/// 不必重写任何签到逻辑。这三款不再参与调度、托盘批量签到与手动执行。
-pub const DISCONTINUED: [&str; 3] = ["lingjing", "miaoda", "qoder"];
+/// 不必重写任何签到逻辑。名单里的产品不再参与调度、托盘批量签到与手动执行。
+///
+/// 灵镜（lingjing）2026-12-07 复验**仍在签到**（每日 6 天一轮、第 6 天 +100 积分神秘礼包，
+/// 签到积分仅当天有效、24:00 失效），故**不在**本名单里。
+pub const DISCONTINUED: [&str; 2] = ["miaoda", "qoder"];
 
 pub fn is_discontinued(product_id: &str) -> bool {
     DISCONTINUED.contains(&product_id)

@@ -1,8 +1,10 @@
 # SignDock
 
-基于 Tauri 2 + Rust 的 Windows 托盘小工具，用于每日自动领取本机关注的多款开发者产品的免费额度（WorkBuddy / Trae / 豆包 / MiniMax Code）。后台按配置时间触发，结果通过系统通知送达，历史记录保存在本地 SQLite。**单用户、单账号、单机**。
+基于 Tauri 2 + Rust 的 Windows 托盘小工具，用于每日自动领取本机关注的多款开发者产品的免费额度（WorkBuddy / Trae / 豆包 / MiniMax Code / 灵镜）。后台按配置时间触发，结果通过系统通知送达，历史记录保存在本地 SQLite。**单用户、单账号、单机**。
 
-> ⚠️ **已下线产品（2026-11）**：灵镜（lingjing）、秒哒（miaoda）、Qoder 的签到/领取功能已被厂商下线。SignDock 已停止这三款的调度、批量签到与手动执行，界面置为「已下线」并保留历史记录；若厂商恢复活动，从 `src-tauri/src/types.rs` 的 `DISCONTINUED` 列表移除对应 id 即可重新启用，无需改动签到逻辑。
+> ⚠️ **已下线产品**：秒哒（miaoda）、Qoder 的签到/领取功能已被厂商下线。SignDock 已停止这两款的调度、批量签到与手动执行，界面置为「已下线」并保留历史记录；若厂商恢复活动，从 `src-tauri/src/types.rs` 的 `DISCONTINUED` 列表移除对应 id 即可重新启用，无需改动签到逻辑。
+>
+> **灵镜（lingjing）仍在签到**（2026-12-07 复验）：每日签到、积分仅当天有效（24:00 失效）、6 天一轮，第 6 天有「神秘礼包」+100 积分。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![CI](https://github.com/SignDock/signdock/actions/workflows/test.yml/badge.svg)](https://github.com/SignDock/signdock/actions/workflows/test.yml)

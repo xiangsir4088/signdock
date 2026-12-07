@@ -45,14 +45,15 @@ const PRODUCT_HINT: Record<string, string> = {
   qoder: "自动读取本机 Qoder 登录态（只读解密，不回写）。福利每天北京时间 10:00 刷新，签到时间请设在 10:00 之后。",
   miaoda: "秒哒没有领取接口：当天访问一次就发 100 秒点。点「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」（不碰你的浏览器），之后每天由 SignDock 代为访问。免费版每月最多领 7 天，领完当天不会有发放，属正常。",
   doubao: "自动读取本机豆包登录态（只读解密，不回写），每天在豆包任务中心签到领 200 额度。首次提取需完全退出一次豆包客户端（运行中它的会话库被锁定）；之后客户端开着也能签。若提示登录失效，打开豆包确认登录后再完全退出一次即可。",
-  lingjing: "灵镜用 JWT（token 在登录页的 localStorage，不是 cookie）。点「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」（不碰你的浏览器），之后每天由 SignDock 代为签到领积分；token 过期会自动刷新续期。",
+  lingjing: "灵镜用 JWT（token 在登录页的 localStorage，不是 cookie）。点「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」（不碰你的浏览器），之后每天由 SignDock 代为签到。签到积分仅当天有效（24:00 失效）；6 天一轮，第 6 天有「神秘礼包」+100 积分。会话过期需重新登录一次。",
   minimax: "MiniMax Code 每天签到领积分（7 天一轮，共 4000 分）。你已在 Chrome 登录过 agent.minimax.cn 的话，直接点「从 Chrome 导入登录」即可封存会话；否则用「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」。之后每天由 SignDock 代为签到。",
 };
 
-// 厂商已下线签到功能的产品（2026-11 实测确认）：不再调度、不再批量签到，
+// 厂商已下线签到功能的产品：不再调度、不再批量签到，
 // 界面置为「已下线」并锁死配置，仅保留历史记录与登录态查看。厂商重启活动时删掉对应 id 即恢复。
-const DISCONTINUED: Set<string> = new Set(["lingjing", "miaoda", "qoder"]);
-const DISCONTINUED_NOTE = "该产品的签到/领取功能已被厂商下线（2026-11）。SignDock 已停止调度与执行，此页仅保留历史记录。若厂商恢复活动，从代码 DISCONTINUED 列表移除后即可重新启用。";
+// 灵镜 2026-12-07 复验仍在签到（6 天一轮、第 6 天 +100 积分礼包），已移回正常产品。
+const DISCONTINUED: Set<string> = new Set(["miaoda", "qoder"]);
+const DISCONTINUED_NOTE = "该产品的签到/领取功能已被厂商下线。SignDock 已停止调度与执行，此页仅保留历史记录。若厂商恢复活动，从代码 DISCONTINUED 列表移除后即可重新启用。";
 
 // 防注入：detail 来自服务端，插入 innerHTML 前必须转义。
 function esc(s: string): string {

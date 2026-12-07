@@ -3762,7 +3762,7 @@ dependencies = [
 
 [[package]]
 name = "signdock"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "aes",
  "aes-gcm",

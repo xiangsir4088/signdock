@@ -11,7 +11,7 @@
 
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Local, NaiveDate};
 use serde_json::Value;
 
 use super::{
@@ -36,7 +36,13 @@ const LOG_MAX_PAGES: usize = 6;
 
 const NOT_LOGGED_IN_HINT: &str = "尚未登录秒哒；点「打开登录窗口」登录并取会话";
 const SESSION_DEAD_HINT: &str = "秒哒会话已失效，请在设置页重新登录一次";
-const NO_GRANT_HINT: &str = "已访问秒哒但没看到今日发放（可能本月登录赠送已达上限，或接口已变更）";
+const NO_GRANT_HINT: &str = "已访问秒哒但没看到今日发放（若今天是当月 7 号之前，多为接口变更；7 号之后本就不发放）";
+
+/// 免费版每月的「登录赠送」只有 7 天：当月前 7 天各发一次 100 秒点，
+/// 之后整月不再发放，未用完的秒点月底清零（2026-12-07 用户复验确认）。
+/// 这是产品规则，不是签到失败 —— 第 8 天起绝不能报成 failed，否则一天一条失败通知，
+/// 真出事（会话失效）时反而被这些噪音埋掉。
+pub const MONTHLY_GRANT_DAYS: u32 = 7;
 
 fn app_data_dir() -> Option<PathBuf> {
     let appdata = std::env::var("APPDATA").ok()?;
@@ -314,6 +320,21 @@ impl MiaodaAdapter {
         }
         Ok(all)
     }
+
+    /// 抽出日期入参：「今天是不是还在发放窗口内」这条规则值得单独测，
+    /// 而 `today()` 硬绑本机时钟，不注入就无法覆盖第 8 天那条分支。
+    async fn sign_in_on(&self, t: NaiveDate) -> Result<SignOutcome, AdapterError> {
+        let cred = self.cred()?;
+        self.get_recharge(&cred.cookie_header).await?;
+        let items = self
+            .get_log_list(&cred.cookie_header, LOG_TYPE_INCOME)
+            .await?;
+        match grant_amount_today(&items, t) {
+            Some(cnt) => Ok(SignOutcome::Success(format!("+{cnt} 秒点（登录赠送）"))),
+            None if t.day() > MONTHLY_GRANT_DAYS => Ok(SignOutcome::AlreadySigned),
+            None => Ok(SignOutcome::Failed(NO_GRANT_HINT.into())),
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -335,16 +356,7 @@ impl ProductAdapter for MiaodaAdapter {
     }
 
     async fn sign_in(&self) -> Result<SignOutcome, AdapterError> {
-        let cred = self.cred()?;
-        self.get_recharge(&cred.cookie_header).await?;
-        let items = self
-            .get_log_list(&cred.cookie_header, LOG_TYPE_INCOME)
-            .await?;
-        // 只认流水，不认"请求成功了"：发放是服务端另一件事，成功了也可能没发
-        match grant_amount_today(&items, today()) {
-            Some(cnt) => Ok(SignOutcome::Success(format!("+{cnt} 秒点（登录赠送）"))),
-            None => Ok(SignOutcome::Failed(NO_GRANT_HINT.into())),
-        }
+        self.sign_in_on(today()).await
     }
 
     async fn fetch_credits(&self) -> Result<CreditsSnapshot, AdapterError> {
@@ -567,6 +579,24 @@ mod tests {
             .and(wiremock::matchers::header("cookie", cookie))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "status": 0, "msg": "", "data": {"items": items, "total": items.len()},
+            })))
+            .mount(s)
+            .await;
+    }
+
+    /// 空流水：服务端认了会话、请求也成功，但今天（和历史上）没有那条 ch62 发放记录
+    async fn mount_empty_ledger(s: &MockServer) {
+        Mock::given(method("GET"))
+            .and(path(RECHARGE_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": 0, "msg": "", "data": {"monRemainingScore": 100.0},
+            })))
+            .mount(s)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(LOG_LIST_PATH))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": 0, "msg": "", "data": {"items": [], "total": 0},
             })))
             .mount(s)
             .await;
@@ -812,6 +842,57 @@ mod tests {
             SignOutcome::Failed(m) => assert!(m.contains("上限") || m.contains("变更"), "{m}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// 第 8 天起「今天没有发放记录」是免费版规则本身（每月只发 7 天），
+    /// 报 AlreadySigned 而不是 Failed：否则一天一条失败通知，凭证真失效时会被埋掉。
+    #[tokio::test]
+    async fn past_the_monthly_grant_window_is_not_a_failure() {
+        let s = MockServer::start().await;
+        let p = tmp_path("cap");
+        write_cred(
+            &p,
+            &MiaodaCred {
+                cookie_header: "c=1".into(),
+                saved_at_ms: 0,
+            },
+        )
+        .unwrap();
+        mount_empty_ledger(&s).await;
+        let out = adapter_with(&s, p.clone())
+            .sign_in_on(day(2026, 12, 15))
+            .await
+            .unwrap();
+        std::fs::remove_file(&p).ok();
+        assert!(
+            matches!(out, SignOutcome::AlreadySigned),
+            "第 15 天无发放应视为规则内已领完: {out:?}"
+        );
+    }
+
+    /// 发放窗口内（当月 7 号之前）没发 = 真有问题，仍要报 Failed 让人去看
+    #[tokio::test]
+    async fn within_the_grant_window_without_record_is_still_a_failure() {
+        let s = MockServer::start().await;
+        let p = tmp_path("cap-in-window");
+        write_cred(
+            &p,
+            &MiaodaCred {
+                cookie_header: "c=1".into(),
+                saved_at_ms: 0,
+            },
+        )
+        .unwrap();
+        mount_empty_ledger(&s).await;
+        let out = adapter_with(&s, p.clone())
+            .sign_in_on(day(2026, 12, 3))
+            .await
+            .unwrap();
+        std::fs::remove_file(&p).ok();
+        assert!(
+            matches!(out, SignOutcome::Failed(_)),
+            "第 3 天没发就该报失败: {out:?}"
+        );
     }
 
     /// 会话失效的实测签名：401 + 「未知的鉴权方式」。必须是 AuthExpired（转人工重登），

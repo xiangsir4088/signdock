@@ -1,10 +1,12 @@
 # SignDock
 
-基于 Tauri 2 + Rust 的 Windows 托盘小工具，用于每日自动领取本机关注的多款开发者产品的免费额度（WorkBuddy / Trae / 豆包 / MiniMax Code / 灵镜）。后台按配置时间触发，结果通过系统通知送达，历史记录保存在本地 SQLite。**单用户、单账号、单机**。
+基于 Tauri 2 + Rust 的 Windows 托盘小工具，用于每日自动领取本机关注的多款开发者产品的免费额度（WorkBuddy / Trae / 豆包 / MiniMax Code / 灵镜 / 秒哒）。后台按配置时间触发，结果通过系统通知送达，历史记录保存在本地 SQLite。**单用户、单账号、单机**。
 
-> ⚠️ **已下线产品**：秒哒（miaoda）、Qoder 的签到/领取功能已被厂商下线。SignDock 已停止这两款的调度、批量签到与手动执行，界面置为「已下线」并保留历史记录；若厂商恢复活动，从 `src-tauri/src/types.rs` 的 `DISCONTINUED` 列表移除对应 id 即可重新启用，无需改动签到逻辑。
+> ⚠️ **已下线产品**：目前只剩 Qoder 的签到/领取功能已被厂商下线。SignDock 已停止它的调度、批量签到与手动执行，界面置为「已下线」并保留历史记录；若厂商恢复活动，从 `src-tauri/src/types.rs` 的 `DISCONTINUED` 列表移除对应 id 即可重新启用，无需改动签到逻辑。
 >
 > **灵镜（lingjing）仍在签到**（2026-12-07 复验）：每日签到、积分仅当天有效（24:00 失效）、6 天一轮，第 6 天有「神秘礼包」+100 积分。
+>
+> **秒哒（miaoda）仍在发放**（2026-12-07 复验）：每月只有前 7 天发放（1–7 号各发一次 100 秒点），8 号起当天没有发放属正常 —— SignDock 记为「已签」而非失败；未用完的秒点月底清零。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![CI](https://github.com/SignDock/signdock/actions/workflows/test.yml/badge.svg)](https://github.com/SignDock/signdock/actions/workflows/test.yml)
@@ -59,7 +61,7 @@ PR 清单见 [CONTRIBUTING](./CONTRIBUTING.md)；漏洞上报见 [SECURITY](./SE
 
 1. **非公开接口。** SignDock 调用的均为厂商**非公开**接口，厂商随时可能变更、下线或封禁，功能不保证持续可用。
 2. **本地凭据。** SignDock 自有的登录凭据写在 `%APPDATA%\com.signdock.app\` 下的 `workbuddy-cred.json`（官方 OAuth 的 access / refresh token）、`miaoda-cred.json`（秒哒会话 cookie）与 `doubao-cred.json`（豆包登录 cookie 缓存），内容均为 **DPAPI（当前 Windows 用户）封存件**，不是明文；换用户或换机器都解不开，需要重新登录一次。Trae / Qoder 只读本机登录态，SignDock 不另存副本，也不主动轮换 refreshToken；豆包同样只读解密本机会话库（不回写），但会另存一份 DPAPI 封存的 cookie 缓存用于豆包运行期间回落使用。
-3. **秒哒没有「领取」接口。** 当天的 100 秒点由服务端记录的「当日登录」事件触发，SignDock 每天发的是产品自己也在用的一次只读请求。判定成功靠回查积分流水里那条 `channel=62` 的记录，而不是请求回执。**免费版每月最多领 7 天**，领完之后当天没有发放属正常现象。
+3. **秒哒没有「领取」接口。** 当天的 100 秒点由服务端记录的「当日登录」事件触发，SignDock 每天发的是产品自己也在用的一次只读请求。判定成功靠回查积分流水里那条 `channel=62` 的记录，而不是请求回执。**免费版每月只有前 7 天发放**（1–7 号各发一次 100 秒点），未用完的秒点月底清零；8 号起当天没有发放属正常现象。
 4. **仅用于当前登录账号。** 自动请求可能触发厂商风控；一旦出现风控信号请立即停用。SignDock 不提供多账号、会话复制、账号切换、多开实例、批量签到功能，也不会在未来版本加入。
 5. **厂商独立。** SignDock 为第三方项目，与 WorkBuddy（腾讯）、Trae / 豆包（字节跳动）、Qoder、秒哒（百度）**无任何关联或背书**。相关商标归各自权利人所有。
 6. **不继承社区同类工具的特性。** 生态内已存在若干同类开源项目；SignDock 不继承它们的特性、边界或声誉，也不构成对其的替代。

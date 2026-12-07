@@ -323,11 +323,11 @@ mod tests {
         assert_eq!(cfg.mode, Mode::Auto);
     }
 
-    /// 厂商已下线的产品（秒哒/Qoder）新装默认关闭：绝不给用户「到点自动打一次死接口」的观感
+    /// 厂商已下线的产品（目前只有 Qoder）新装默认关闭：绝不给用户「到点自动打一次死接口」的观感
     #[test]
     fn discontinued_products_default_to_off() {
         let s = Store::in_memory().unwrap();
-        for id in ["miaoda", "qoder"] {
+        for id in ["qoder"] {
             assert_eq!(
                 s.config(id).unwrap().mode,
                 Mode::Off,
@@ -336,11 +336,14 @@ mod tests {
         }
     }
 
-    /// 灵镜 2026-12-07 复验仍在签到（6 天一轮、第 6 天 +100 积分），不属于已下线产品
+    /// 灵镜 / 秒哒 2026-12-07 复验**都在发**：灵镜每日 6 天一轮，
+    /// 秒哒每月前 7 天各发一次 100 秒点。它们不属于已下线产品，不能被当成死接口处理。
     #[test]
-    fn lingjing_is_not_treated_as_discontinued() {
+    fn lingjing_and_miaoda_are_not_treated_as_discontinued() {
         let s = Store::in_memory().unwrap();
-        assert_eq!(s.config("lingjing").unwrap().mode, Mode::Remind);
+        for id in ["lingjing", "miaoda"] {
+            assert_eq!(s.config(id).unwrap().mode, Mode::Remind, "{id} 默认应为 Remind");
+        }
     }
 
     /// 读不出来的坏行不能当「没有配置」：吞掉错误会去播种默认值，把用户的数据覆盖掉

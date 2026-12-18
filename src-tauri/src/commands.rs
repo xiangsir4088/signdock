@@ -134,6 +134,16 @@ pub async fn db_sign_all() -> Result<Vec<doubao::DbAccountResult>, String> {
     Ok(doubao::sign_all_accounts(&dir, doubao::PROD_BASE).await)
 }
 
+/// 打开豆包任务中心（「每日签到」入口）。豆包签到已改手动：一键直达领取页。
+#[tauri::command]
+pub async fn db_open_task_center(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let url = format!("{}/chat/task-center", doubao::PROD_BASE);
+    app.opener()
+        .open_url(&url, None::<&str>)
+        .map_err(|e| format!("打开豆包任务中心失败：{e}"))
+}
+
 /// 发起 WorkBuddy 官方 OAuth 登录：拿到浏览器地址并打开，返回 loginId 供前端轮询。
 /// 用户不必再手工粘贴 token（竞品 workbuddy-switch 的同一条路线）。
 #[tauri::command]

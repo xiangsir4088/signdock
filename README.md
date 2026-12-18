@@ -7,6 +7,8 @@
 > **灵镜（lingjing）仍在签到**（2026-12-07 复验）：每日签到、积分仅当天有效（24:00 失效）、6 天一轮，第 6 天有「神秘礼包」+100 积分。
 >
 > **秒哒（miaoda）仍在发放**（2026-12-07 复验）：每月只有前 7 天发放（1–7 号各发一次 100 秒点），8 号起当天没有发放属正常 —— SignDock 记为「已签」而非失败；未用完的秒点月底清零。
+>
+> **豆包（doubao）签到改手动**（2026-12-18 复验）：豆包把签到接口改成了签名门控（a_bogus+msToken），程序化调用必返 `code=710010702 系统错误`，官方客户端也要在任务中心点「每日签到」领取（+200 额度）。SignDock 不再替你点：到点回查积分流水，今天有 `daily_signin` 记录 → 记「已签」；没有 → 通知你手动点「每日签到」，点完自动确认。页面提供「打开任务中心」按钮直达领取页。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![CI](https://github.com/SignDock/signdock/actions/workflows/test.yml/badge.svg)](https://github.com/SignDock/signdock/actions/workflows/test.yml)

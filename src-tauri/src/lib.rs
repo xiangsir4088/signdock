@@ -184,7 +184,8 @@ pub fn run() {
             commands::mm_login_open,
             commands::mm_login_probe,
             commands::db_query_accounts,
-            commands::db_sign_all
+            commands::db_sign_all,
+            commands::db_open_task_center
         ])
         .run(tauri::generate_context!())
         .expect("error while running SignDock");

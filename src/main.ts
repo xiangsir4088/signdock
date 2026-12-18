@@ -10,7 +10,7 @@ interface OAuthStatus { done: boolean; nickname: string; }
 interface MdProbe { done: boolean; windowGone: boolean; }
 /** 豆包多账号：单个 profile 的今日状态（status: signed/notSigned/locked/notLoggedIn/error） */
 interface DbAccountView { uid: string; label: string; status: string; detail: string; }
-/** 豆包多账号：单个账号的签到结果（outcome: success/alreadySigned/failed/skipped） */
+/** 豆包多账号：单个账号的签到结果（outcome: success/alreadySigned/needManual/failed/skipped） */
 interface DbAccountResult { uid: string; label: string; outcome: string; detail: string; }
 
 const DB_STATUS_LABEL: Record<string, string> = {
@@ -20,7 +20,7 @@ const DB_STATUS_CLASS: Record<string, string> = {
   signed: "ok", notSigned: "warn", locked: "warn", notLoggedIn: "bad", error: "bad",
 };
 const DB_OUTCOME_LABEL: Record<string, string> = {
-  success: "成功", alreadySigned: "已签", failed: "失败", skipped: "跳过",
+  success: "成功", alreadySigned: "已签", needManual: "需人工", failed: "失败", skipped: "跳过",
 };
 
 /** 与 Rust 的 RunResult 对应：无载荷的变体序列化成字符串，带载荷的序列化成单键对象。 */
@@ -44,7 +44,7 @@ const PRODUCT_HINT: Record<string, string> = {
   trae: "自动读取本机 TRAE 登录态。凭证过期时打开 TRAE 让它自行刷新，再点「立即执行一次」。",
   qoder: "自动读取本机 Qoder 登录态（只读解密，不回写）。福利每天北京时间 10:00 刷新，签到时间请设在 10:00 之后。",
   miaoda: "秒哒没有领取接口：当天访问一次就发 100 秒点。点「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」（不碰你的浏览器），之后每天由 SignDock 代为访问。每月只有前 7 天发放（1–7 号各发一次 100 秒点），8 号起当天不会有发放、SignDock 记为「已签」（绿色，不算失败）；未用完的秒点月底清零，到期金额看上方「今日到期 / 明日过期」。",
-  doubao: "自动读取本机豆包登录态（只读解密，不回写），每天在豆包任务中心签到领 200 额度。首次提取需完全退出一次豆包客户端（运行中它的会话库被锁定）；之后客户端开着也能签。若提示登录失效，打开豆包确认登录后再完全退出一次即可。",
+  doubao: "自动读取本机豆包登录态（只读解密，不回写）。豆包「每日签到 +200 额度」现为任务中心手动领取（接口已签名门控，程序化签到被拒）：到点 SignDock 会提醒你点「每日签到」，点完自动确认到账。首次提取需完全退出一次豆包客户端（运行中它的会话库被锁定）；若提示登录失效，打开豆包确认登录后再完全退出一次即可。",
   lingjing: "灵镜用 JWT（token 在登录页的 localStorage，不是 cookie）。点「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」（不碰你的浏览器），之后每天由 SignDock 代为签到。签到积分仅当天有效（24:00 失效）；6 天一轮，第 6 天有「神秘礼包」+100 积分。会话过期需重新登录一次。",
   minimax: "MiniMax Code 每天签到领积分（7 天一轮，共 4000 分）。你已在 Chrome 登录过 agent.minimax.cn 的话，直接点「从 Chrome 导入登录」即可封存会话；否则用「打开登录窗口」在 SignDock 自己的窗口里登一次、再点「取会话」。之后每天由 SignDock 代为签到。",
 };
@@ -250,6 +250,7 @@ function panelHtml(o: Overview): string {
       <button class="btn primary" data-act="save" data-id="${o.productId}"${dis}>保存</button>
       <button class="btn outline" data-act="now" data-id="${o.productId}"${dis}>立即执行一次</button>
       <button class="btn ghost" data-act="credits" data-id="${o.productId}"${dis}>刷新积分</button>
+      ${o.productId === "doubao" ? `<button class="btn ghost" data-act="db-open" data-id="${o.productId}"${dis}>打开任务中心</button>` : ""}
     </div>
     ${errHtml(o.productId)}
     ${runNoteHtml(o.productId)}
@@ -432,6 +433,14 @@ document.addEventListener("click", async (e) => {
     return;
   } else if (act === "mm-import") {
     await importMinimaxChrome(id);
+    return;
+  } else if (act === "db-open") {
+    // 豆包签到已改手动：一键打开任务中心，让用户点「每日签到」
+    try {
+      await invoke("db_open_task_center", {});
+    } catch (err) {
+      setErr(id, `打开任务中心失败：${String(err)}`);
+    }
     return;
   } else {
     btn.textContent = "查询中…";

@@ -836,7 +836,10 @@ mod tests {
             )
             .mount(&s)
             .await;
-        let out = adapter_with(&s, p.clone()).sign_in().await.unwrap();
+        let out = adapter_with(&s, p.clone())
+            .sign_in_on(day(2026, 12, 3))
+            .await
+            .unwrap();
         std::fs::remove_file(&p).ok();
         match out {
             SignOutcome::Failed(m) => assert!(m.contains("上限") || m.contains("变更"), "{m}"),

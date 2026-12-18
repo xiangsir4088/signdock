@@ -194,6 +194,8 @@ async fn run_once_doubao(
         results.iter().filter(|r| r.outcome == "success").collect();
     let already: Vec<&doubao::DbAccountResult> =
         results.iter().filter(|r| r.outcome == "alreadySigned").collect();
+    let need_manual: Vec<&doubao::DbAccountResult> =
+        results.iter().filter(|r| r.outcome == "needManual").collect();
     let failed: Vec<&doubao::DbAccountResult> =
         results.iter().filter(|r| r.outcome == "failed").collect();
     let skipped: Vec<&doubao::DbAccountResult> =
@@ -205,10 +207,38 @@ async fn run_once_doubao(
             .collect::<Vec<_>>()
             .join("；")
     };
+
+    // 2026-12-18：豆包签到接口已签名门控（a_bogus+msToken），无签名 POST 必返
+    // code=710010702「系统错误」；官方客户端也要在任务中心手动点「每日签到」（用户实测）。
+    // 未签账号被 sign_all_accounts 归一为 needManual：这里改成提醒而非误报 failed，
+    // 并附上任务中心地址；用户点完由 records 回查自动确认（上面的 query 已覆盖）。
+    if !need_manual.is_empty() && success.is_empty() {
+        if !already.is_empty() {
+            // 有账号今天已签（用户已点过主账号）：其余非活跃账号没签属正常，
+            // 手动签到一次只能点当前活跃账号——别再拿「需手动」误催。
+            let msg = format!(
+                "豆包今日已签 {} 个账号；{} 个非活跃账号未签（切号签到，可忽略）",
+                already.len(),
+                need_manual.len()
+            );
+            store.record_run(id, "alreadySigned", &msg).ok();
+            return RunResult::AlreadySigned;
+        }
+        let task_center = format!("{}/chat/task-center", doubao::PROD_BASE);
+        let msg = format!(
+            "豆包「每日签到」需手动点一下（+200 额度）：请在豆包任务中心点「每日签到」。点完 SignDock 会自动确认。\n{task_center}"
+        );
+        notify_both(notifier, id, &msg);
+        store.record_run(id, "needManual", &msg).ok();
+        return RunResult::NeedManual(msg.into());
+    }
     let detail = if !success.is_empty() {
         let mut parts = fmt(&success);
         if !already.is_empty() {
             parts.push_str(&format!("；{} 已签", already.len()));
+        }
+        if !need_manual.is_empty() {
+            parts.push_str(&format!("；{} 需手动", need_manual.len()));
         }
         if !failed.is_empty() {
             parts.push_str(&format!("；失败 {}", fmt(&failed)));

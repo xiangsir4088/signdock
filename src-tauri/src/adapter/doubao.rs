@@ -60,6 +60,12 @@ pub const EXTRACT_HINT: &str =
     "未能读取豆包本机登录态：请先登录豆包客户端，然后完全退出豆包（含托盘）再重试";
 pub const REFRESH_HINT: &str =
     "豆包登录态已失效：请打开豆包客户端确认登录，然后完全退出豆包客户端，SignDock 会在下一轮自动重新提取";
+/// 2026-12-18 复验：豆包把 checkin 接口改成签名门控（a_bogus+msToken），旧的无签名
+/// 形态被拒 code=710010702「系统错误」；官方客户端也靠任务中心手动点「每日签到」领取
+/// （用户实测：必须每天点一下）。SignDock 产不出 a_bogus，改走「提醒 + 到账核验」：
+/// 不再盲发死接口，未签账号归一为 needManual，由用户点领、SignDock 回查流水确认。
+pub const MANUAL_SIGN_HINT: &str =
+    "需手动签到：请在豆包任务中心点「每日签到」领取 +200 额度，点完 SignDock 会自动确认";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DoubaoCred {
@@ -847,7 +853,7 @@ pub struct DbAccountView {
 pub struct DbAccountResult {
     pub uid: String,
     pub label: String,
-    /// `success` | `alreadySigned` | `failed` | `skipped`
+    /// `success` | `alreadySigned` | `needManual` | `failed` | `skipped`
     pub outcome: String,
     pub detail: String,
 }
@@ -1017,47 +1023,16 @@ pub async fn sign_all_accounts(data_dir: &Path, base_url: &str) -> Vec<DbAccount
             });
             continue;
         }
-        match call_with_cookie(
-            base_url,
-            &cred,
-            CHECKIN_PATH,
-            serde_json::json!({ "scene": SCENE }),
-        )
-        .await
-        {
-            Ok(data) => match outcome_of(&data) {
-                SignOutcome::Success(d) => out.push(DbAccountResult {
-                    uid,
-                    label,
-                    outcome: "success".into(),
-                    detail: d,
-                }),
-                SignOutcome::AlreadySigned => out.push(DbAccountResult {
-                    uid,
-                    label,
-                    outcome: "alreadySigned".into(),
-                    detail: "今日已签".into(),
-                }),
-                SignOutcome::Failed(d) => out.push(DbAccountResult {
-                    uid,
-                    label,
-                    outcome: "failed".into(),
-                    detail: d,
-                }),
-                _ => out.push(DbAccountResult {
-                    uid,
-                    label,
-                    outcome: "failed".into(),
-                    detail: "未知结果".into(),
-                }),
-            },
-            Err(e) => out.push(DbAccountResult {
-                uid,
-                label,
-                outcome: "failed".into(),
-                detail: e.to_string(),
-            }),
-        }
+        // 2026-12-18：豆包签到接口已签名门控（a_bogus+msToken），无签名旧形态必返
+        // code=710010702「系统错误」。用户实测「必须每天点击」——这里不再盲发死接口，
+        // 未签账号归一为 needManual，由 SignDock 提醒去任务中心点「每日签到」，
+        // 到账后靠 records 回查自动确认（上面的 already 分支已覆盖「已点」的情况）。
+        out.push(DbAccountResult {
+            uid,
+            label,
+            outcome: "needManual".into(),
+            detail: MANUAL_SIGN_HINT.into(),
+        });
     }
     out
 }

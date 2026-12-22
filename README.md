@@ -1,6 +1,6 @@
 # SignDock
 
-基于 Tauri 2 + Rust 的 Windows 托盘小工具，用于每日自动领取本机关注的多款开发者产品的免费额度（WorkBuddy / Trae / 豆包 / MiniMax Code / 灵镜 / 秒哒）。后台按配置时间触发，结果通过系统通知送达，历史记录保存在本地 SQLite。**单用户、单账号、单机**。
+基于 Tauri 2 + Rust 的 Windows 托盘小工具，用于每日自动领取本机关注的多款开发者产品的免费额度（WorkBuddy / Trae / 豆包 / MiniMax Code / 灵镜 / 秒哒 / PhanthyWork）。后台按配置时间触发，结果通过系统通知送达，历史记录保存在本地 SQLite。**单用户、单账号、单机**。
 
 > ⚠️ **已下线产品**：目前只剩 Qoder 的签到/领取功能已被厂商下线。SignDock 已停止它的调度、批量签到与手动执行，界面置为「已下线」并保留历史记录；若厂商恢复活动，从 `src-tauri/src/types.rs` 的 `DISCONTINUED` 列表移除对应 id 即可重新启用，无需改动签到逻辑。
 >
@@ -9,6 +9,8 @@
 > **秒哒（miaoda）仍在发放**（2026-12-07 复验）：每月只有前 7 天发放（1–7 号各发一次 100 秒点），8 号起当天没有发放属正常 —— SignDock 记为「已签」而非失败；未用完的秒点月底清零。
 >
 > **豆包（doubao）签到改手动**（2026-12-18 复验）：豆包把签到接口改成了签名门控（a_bogus+msToken），程序化调用必返 `code=710010702 系统错误`，官方客户端也要在任务中心点「每日签到」领取（+200 额度）。SignDock 不再替你点：到点回查积分流水，今天有 `daily_signin` 记录 → 记「已签」；没有 → 通知你手动点「每日签到」，点完自动确认。页面提供「打开任务中心」按钮直达领取页。
+>
+> **PhanthyWork（phanthy）登录即发放**（2026-12-22 接入）：官方桌面端在登录状态下打开即自动发放 300 积分（按北京自然日、每日一次、不补发）。官方明示「非官方客户端易触发风控封号」——SignDock **不逆向、不代发**任何 Phanthy 接口，到点只自动启动官方桌面端（默认 08:30、自动模式），由客户端自己核验发放；若客户端已在运行但今天没重新打开过，SignDock 会提示手动重开一次。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![CI](https://github.com/SignDock/signdock/actions/workflows/test.yml/badge.svg)](https://github.com/SignDock/signdock/actions/workflows/test.yml)

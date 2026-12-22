@@ -3,6 +3,7 @@ pub mod lingjing;
 pub mod miaoda;
 pub mod minimax;
 pub mod mock;
+pub mod phanthy;
 pub mod qoder;
 pub mod trae;
 pub mod workbuddy;

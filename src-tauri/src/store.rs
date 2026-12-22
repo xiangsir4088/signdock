@@ -41,6 +41,9 @@ fn default_time_of_day(product_id: &str) -> &'static str {
         "08:05"
     } else if product_id == "qoder" {
         "10:05"
+    } else if product_id == "phanthy" {
+        // PhanthyWork 登录即发放：早于 09:00 一批，到点由 SignDock 自动启动桌面端
+        "08:30"
     } else {
         "09:00"
     }
@@ -173,7 +176,8 @@ impl Store {
             product_id: product_id.into(),
             // MiniMax 用户明确要「签到」而非仅提醒：出厂默认即 auto，
             // 避免出现「灵镜 remind 只通知不签到」那类「没实现」的观感。
-            mode: if product_id == "minimax" {
+            // PhanthyWork 同理：SignDock 到点自动启动官方桌面端，客户端自己发放 300 积分。
+            mode: if matches!(product_id, "minimax" | "phanthy") {
                 Mode::Auto
             } else if is_discontinued(product_id) {
                 // 厂商已下线：新装默认关闭，绝不给用户「到点自动打一次死接口」的观感
@@ -321,6 +325,15 @@ mod tests {
         let s = Store::in_memory().unwrap();
         let cfg = s.config("minimax").unwrap();
         assert_eq!(cfg.mode, Mode::Auto);
+    }
+
+    /// PhanthyWork 登录即发放 300 积分：出厂默认 auto（到点自动启动桌面端），时间错峰 08:30
+    #[test]
+    fn phanthy_defaults_to_auto_and_early() {
+        let s = Store::in_memory().unwrap();
+        let cfg = s.config("phanthy").unwrap();
+        assert_eq!(cfg.mode, Mode::Auto);
+        assert_eq!(cfg.time_of_day, "08:30");
     }
 
     /// 厂商已下线的产品（目前只有 Qoder）新装默认关闭：绝不给用户「到点自动打一次死接口」的观感

@@ -3,6 +3,7 @@ use crate::adapter::lingjing::{self, LingjingAdapter};
 use crate::adapter::miaoda::{self, MiaodaAdapter};
 use crate::adapter::minimax::{self, MinimaxAdapter};
 use crate::adapter::mock::MockAdapter;
+use crate::adapter::phanthy::PhanthyAdapter;
 use crate::adapter::qoder::QoderAdapter;
 use crate::adapter::trae::TraeAdapter;
 use crate::adapter::workbuddy::{self, WorkbuddyAdapter};
@@ -13,8 +14,9 @@ use crate::store::Store;
 use crate::types::{is_discontinued, ProductConfig, RunRow};
 use std::sync::Arc;
 
-pub const PRODUCT_IDS: [&str; 7] =
-    ["workbuddy", "trae", "qoder", "miaoda", "doubao", "lingjing", "minimax"];
+pub const PRODUCT_IDS: [&str; 8] = [
+    "workbuddy", "trae", "qoder", "miaoda", "doubao", "lingjing", "minimax", "phanthy",
+];
 
 /// 秒哒登录窗口的标签。它用 SignDock 自己的 WebView2 profile，绝不借道用户的浏览器。
 const MD_WINDOW: &str = "md-login";
@@ -44,6 +46,7 @@ pub fn adapter_for(product_id: &str) -> Box<dyn ProductAdapter> {
         "doubao" => Box::new(DoubaoAdapter::new()),
         "lingjing" => Box::new(LingjingAdapter::new()),
         "minimax" => Box::new(MinimaxAdapter::new()),
+        "phanthy" => Box::new(PhanthyAdapter::new()),
         _ => Box::new(MockAdapter::new(product_id, mock_base_url())),
     }
 }

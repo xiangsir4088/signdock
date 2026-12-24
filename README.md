@@ -10,7 +10,7 @@
 >
 > **豆包（doubao）签到改手动**（2026-12-18 复验）：豆包把签到接口改成了签名门控（a_bogus+msToken），程序化调用必返 `code=710010702 系统错误`，官方客户端也要在任务中心点「每日签到」领取（+200 额度）。SignDock 不再替你点：到点回查积分流水，今天有 `daily_signin` 记录 → 记「已签」；没有 → 通知你手动点「每日签到」，点完自动确认。页面提供「打开任务中心」按钮直达领取页。
 >
-> **PhanthyWork（phanthy）登录即发放**（2026-12-22 接入）：官方桌面端在登录状态下打开即自动发放 300 积分（按北京自然日、每日一次、不补发）。官方明示「非官方客户端易触发风控封号」——SignDock **不逆向、不代发**任何 Phanthy 接口，到点只自动启动官方桌面端（默认 08:30、自动模式），由客户端自己核验发放；若客户端已在运行但今天没重新打开过，SignDock 会提示手动重开一次。
+> **PhanthyWork（phanthy）登录即发放**（2026-12-22 接入）：官方桌面端在登录状态下打开即自动发放 300 积分（按北京自然日、每日一次、不补发）。官方明示「非官方客户端易触发风控封号」——SignDock **不逆向、不代发**任何 Phanthy 接口，到点只自动启动官方桌面端（默认 08:30、自动模式），由客户端自己核验发放；**等待 90 秒后自动关闭桌面端以节省内存**（可用环境变量 `SIGNDOCK_PHANTHY_CLOSE_SEC` 调整，10–3600 秒）。若客户端已在运行但今天没重新打开过，SignDock 会提示手动重开一次。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![CI](https://github.com/SignDock/signdock/actions/workflows/test.yml/badge.svg)](https://github.com/SignDock/signdock/actions/workflows/test.yml)

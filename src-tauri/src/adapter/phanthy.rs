@@ -8,9 +8,12 @@
 //! 官方明示：「请使用官方客户端发起请求。使用非官方客户端容易触发风控，导致账号被自动封禁。」
 //! SignDock 到点只做一件事——**启动官方桌面端**，由它自己完成登录核验与积分发放。绝不代发请求。
 //!
-//! ## 「今天是否已发放」的判据
-//! 用进程启动时间。今天（本地零点起）启动过 ⇒ 今天已打开 ⇒ 已发放；
-//! 昨天启动且一直挂着 ⇒ 今天还没重新打开 ⇒ 需要再开一次。
+//! ## 启动后自动关闭（省内存）
+//! 官方桌面端是 Electron 应用，核验发放后一直挂着会占几百 MB 内存。
+//! SignDock 启动后等待 [`DEFAULT_AUTO_CLOSE_SEC`] 秒（可用 `SIGNDOCK_PHANTHY_CLOSE_SEC` 调整），
+//! 先向本次启动产生的窗口发 `WM_CLOSE` 优雅退出，宽限期内仍有残留再 `TerminateProcess` 强退。
+//! 因为客户端会被关掉，「今天是否已发放」不能只看进程存活：除了进程启动时间，
+//! 还在 `%LOCALAPPDATA%\SignDock\phanthy_last_launch.txt` 记一个本地日期标记。
 //!
 //! ## 启动位置
 //! 安装器把 `PhanthyWork.exe` 放到 `<盘符>:\Program Files\PhanthyWork\`（盘符不固定，例如本机在 D 盘），
@@ -18,6 +21,7 @@
 
 use crate::adapter::{AdapterError, ProductAdapter, SignOutcome, SignStatus};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[cfg(windows)]
 use windows::Win32::Foundation::FILETIME;
@@ -28,6 +32,14 @@ pub const EXE_NAME: &str = "PhanthyWork.exe";
 pub const WEB_HOME: &str = "https://code.phanthy.com";
 /// 每日固定发放额度（仅用于通知文案）。
 pub const DAILY_POINTS: u32 = 300;
+/// 启动后等待多久自动关闭桌面端（秒）。Electron 冷启动 + 登录核验 + 积分发放需要时间。
+pub const DEFAULT_AUTO_CLOSE_SEC: u64 = 90;
+/// 允许覆盖自动关闭等待秒数的环境变量（10..=3600）。
+pub const CLOSE_DELAY_ENV: &str = "SIGNDOCK_PHANTHY_CLOSE_SEC";
+/// 优雅关闭（WM_CLOSE）后的强退宽限期（秒）。
+const FORCE_KILL_GRACE_SEC: u64 = 8;
+/// 本地日期标记文件：客户端被自动关闭后，用它证明「今天已经发放过」。
+const MARKER_FILE: &str = "phanthy_last_launch.txt";
 
 pub struct PhanthyAdapter;
 
@@ -37,6 +49,16 @@ impl PhanthyAdapter {
     }
 }
 
+/// 自动关闭等待时长。环境变量非法或越界时回落到出厂值。
+pub fn auto_close_delay() -> Duration {
+    let secs = std::env::var(CLOSE_DELAY_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&s| (10..=3600).contains(&s))
+        .unwrap_or(DEFAULT_AUTO_CLOSE_SEC);
+    Duration::from_secs(secs)
+}
+
 #[async_trait::async_trait]
 impl ProductAdapter for PhanthyAdapter {
     fn id(&self) -> String {
@@ -44,7 +66,7 @@ impl ProductAdapter for PhanthyAdapter {
     }
 
     async fn query_sign_status(&self) -> Result<SignStatus, AdapterError> {
-        Ok(if process_started_today()? {
+        Ok(if claimed_today()? {
             SignStatus::SignedToday
         } else {
             SignStatus::NotSigned
@@ -52,8 +74,8 @@ impl ProductAdapter for PhanthyAdapter {
     }
 
     async fn sign_in(&self) -> Result<SignOutcome, AdapterError> {
-        // 今天已经打开过：不重复启动（重复点开既无意义，也可能触发风控）
-        if process_started_today()? {
+        // 今天已经打开过（进程仍在，或已发放并被自动关闭）：不重复启动。
+        if claimed_today()? {
             return Ok(SignOutcome::AlreadySigned);
         }
         // 客户端在运行、但今天没重新打开过：今日发放大概率还没触发。
@@ -66,20 +88,34 @@ impl ProductAdapter for PhanthyAdapter {
             )));
         }
         let exe = find_exe()?;
+        let launched_at = chrono::Utc::now().timestamp();
         launch(&exe)?;
+        mark_launched_today();
+        schedule_auto_close(launched_at);
         Ok(SignOutcome::Success(format!(
-            "已启动 PhanthyWork 桌面端，官方客户端将自动核验并发放 {DAILY_POINTS} 积分"
+            "已启动 PhanthyWork 桌面端，官方客户端将自动核验并发放 {DAILY_POINTS} 积分；\
+             {} 秒后自动关闭以节省内存",
+            auto_close_delay().as_secs()
         )))
     }
 
     async fn account_label(&self) -> Result<String, AdapterError> {
-        // 只读本机进程状态，绝不联网。登录态由官方客户端自己维护，这里不读它的会话。
-        Ok(if process_started_today()? {
-            "桌面端已启动（今日 300 积分已发放）".into()
+        // 只读本机进程状态与本地日期标记，绝不联网。登录态由官方客户端自己维护。
+        Ok(if claimed_today()? {
+            if process_started_today()? {
+                "桌面端已启动（今日 300 积分已发放，稍后自动关闭）".into()
+            } else {
+                "今日 300 积分已发放（桌面端已自动关闭以节省内存）".into()
+            }
         } else {
             "桌面端未启动（今日尚未发放）".into()
         })
     }
+}
+
+/// 今日是否已发放：本地日期标记（已自动关闭的场景）或今天启动过的桌面端进程。
+fn claimed_today() -> Result<bool, AdapterError> {
+    Ok(marker_is_today() || process_started_today()?)
 }
 
 /// 桌面端今天（本地零点起）是否启动过。
@@ -92,18 +128,45 @@ fn process_started_today() -> Result<bool, AdapterError> {
 
 /// 桌面端当前是否有任何实例在运行。
 fn is_running() -> Result<bool, AdapterError> {
-    Ok(process_created_at()?.is_some())
+    Ok(!matching_pids()?.is_empty())
 }
 
-/// 桌面端各实例中「最早创建」的那个的时间戳（Unix 秒）。None = 没有在运行。
+fn marker_path() -> Option<PathBuf> {
+    std::env::var("LOCALAPPDATA")
+        .ok()
+        .map(|p| Path::new(&p).join("SignDock").join(MARKER_FILE))
+}
+
+fn local_day_string() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+fn mark_launched_today() {
+    let Some(p) = marker_path() else { return };
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(
+        p,
+        format!("{}\n{}\n", local_day_string(), chrono::Utc::now().timestamp()),
+    );
+}
+
+fn marker_is_today() -> bool {
+    let Some(p) = marker_path() else { return false };
+    std::fs::read_to_string(p)
+        .ok()
+        .and_then(|s| s.lines().next().map(|d| d.trim() == local_day_string()))
+        .unwrap_or(false)
+}
+
+/// 枚举当前所有 `PhanthyWork.exe` 的 PID。
 #[cfg(windows)]
-fn process_created_at() -> Result<Option<i64>, AdapterError> {
-    use windows::Win32::Foundation::{CloseHandle, FILETIME};
+fn matching_pids() -> Result<Vec<u32>, AdapterError> {
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
-    };
-    use windows::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
     };
 
     // SAFETY: 快照句柄用后必关（见函数末尾）；枚举期间句柄保持有效。
@@ -112,11 +175,10 @@ fn process_created_at() -> Result<Option<i64>, AdapterError> {
 
     let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
     entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-    let mut earliest: Option<i64> = None;
+    let mut pids = Vec::new();
 
     // SAFETY: 快照有效、entry 大小正确；每个调用都检查返回码。
-    let first = unsafe { Process32FirstW(snapshot, &mut entry) };
-    if first.is_ok() {
+    if unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok() {
         loop {
             let len = entry
                 .szExeFile
@@ -125,28 +187,7 @@ fn process_created_at() -> Result<Option<i64>, AdapterError> {
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..len]);
             if name.eq_ignore_ascii_case(EXE_NAME) {
-                // SAFETY: OpenProcess 失败（权限/已退出）就跳过该实例，不影响结论。
-                if let Ok(handle) = unsafe {
-                    OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, entry.th32ProcessID)
-                } {
-                    let mut creation = FILETIME::default();
-                    let mut exit = FILETIME::default();
-                    let mut kernel = FILETIME::default();
-                    let mut user = FILETIME::default();
-                    // SAFETY: 四个 FILETIME 指针均指向有效栈上对象。
-                    if unsafe {
-                        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
-                    }
-                    .is_ok()
-                    {
-                        if let Some(t) = filetime_to_unix_s(&creation) {
-                            earliest = Some(earliest.map_or(t, |e: i64| e.min(t)));
-                        }
-                    }
-                    unsafe {
-                        let _ = CloseHandle(handle);
-                    }
-                }
+                pids.push(entry.th32ProcessID);
             }
             match unsafe { Process32NextW(snapshot, &mut entry) } {
                 Ok(()) => continue,
@@ -157,10 +198,54 @@ fn process_created_at() -> Result<Option<i64>, AdapterError> {
     unsafe {
         let _ = CloseHandle(snapshot);
     }
-    Ok(earliest)
+    Ok(pids)
+}
+
+/// 单个进程的创建时间（Unix 秒）。进程已退出或无权限时返回 None。
+#[cfg(windows)]
+fn created_at_of(pid: u32) -> Option<i64> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: OpenProcess 失败就跳过该实例，不影响结论；句柄随即关闭。
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    // SAFETY: 四个 FILETIME 指针均指向有效栈上对象。
+    let got = if unsafe {
+        GetProcessTimes(handle, &mut creation, &mut exit, &mut kernel, &mut user)
+    }
+    .is_ok()
+    {
+        filetime_to_unix_s(&creation)
+    } else {
+        None
+    };
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
+    got
+}
+
+/// 桌面端各实例中「最早创建」的那个的时间戳（Unix 秒）。None = 没有在运行。
+#[cfg(windows)]
+fn process_created_at() -> Result<Option<i64>, AdapterError> {
+    Ok(matching_pids()?
+        .into_iter()
+        .filter_map(created_at_of)
+        .min())
 }
 
 /// 非 Windows（仅保证能编译；产品本身只支持 Windows）。
+#[cfg(not(windows))]
+fn matching_pids() -> Result<Vec<u32>, AdapterError> {
+    Err(AdapterError::Business("PhanthyWork 仅支持 Windows".into()))
+}
+
 #[cfg(not(windows))]
 fn process_created_at() -> Result<Option<i64>, AdapterError> {
     Err(AdapterError::Business("PhanthyWork 仅支持 Windows".into()))
@@ -236,6 +321,98 @@ fn launch(exe: &Path) -> Result<(), AdapterError> {
         .map_err(|e| AdapterError::Http(format!("启动 PhanthyWork 失败：{e}")))
 }
 
+/// 后台延时关闭：独立 OS 线程，不依赖 Tokio/SignDock 的运行时，也不阻塞签到流程。
+#[cfg(windows)]
+fn schedule_auto_close(launched_at: i64) {
+    let delay = auto_close_delay();
+    std::thread::Builder::new()
+        .name("phanthy-auto-close".into())
+        .spawn(move || {
+            std::thread::sleep(delay);
+            close_processes_started_after(launched_at - 2);
+        })
+        .ok();
+}
+
+#[cfg(not(windows))]
+fn schedule_auto_close(_launched_at: i64) {}
+
+/// 只关闭本次启动产生的 PhanthyWork 实例（启动时刻之后创建的进程），
+/// 避免误伤用户此前自己打开的实例。先发 WM_CLOSE 优雅退出，宽限期后仍有残留再强退。
+#[cfg(windows)]
+fn close_processes_started_after(min_created_at: i64) {
+    let targets_now = || {
+        matching_pids()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|pid| {
+                created_at_of(*pid)
+                    .map(|t| t >= min_created_at)
+                    .unwrap_or(false)
+            })
+            .collect::<Vec<u32>>()
+    };
+
+    let targets = targets_now();
+    if targets.is_empty() {
+        return;
+    }
+    post_wm_close(&targets);
+
+    for _ in 0..(FORCE_KILL_GRACE_SEC * 2) {
+        if targets_now().is_empty() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    for pid in targets_now() {
+        force_kill(pid);
+    }
+}
+
+/// 向属于目标 PID 的可见顶层窗口投递 WM_CLOSE（Electron 正常退出路径，保住登录态）。
+#[cfg(windows)]
+fn post_wm_close(pids: &Vec<u32>) {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, IsWindowVisible, PostMessageW, WM_CLOSE,
+    };
+
+    // SAFETY: lparam 指向本函数栈上的 pids，EnumWindows 同步回调期间一直有效。
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let pids = &*(lparam.0 as *const Vec<u32>);
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if pid != 0 && pids.contains(&pid) && unsafe { IsWindowVisible(hwnd) }.as_bool() {
+            // SAFETY: hwnd 来自 EnumWindows；PostMessageW 失败也无妨（后面有强退兜底）。
+            unsafe {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
+        BOOL(1)
+    }
+
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(pids as *const Vec<u32> as isize));
+    }
+}
+
+/// 优雅关闭无效时的兜底：强退残留进程，确保内存真正释放。
+#[cfg(windows)]
+fn force_kill(pid: u32) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+
+    // SAFETY: OpenProcess 失败就跳过；句柄随即关闭。
+    if let Ok(h) = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) } {
+        unsafe {
+            let _ = TerminateProcess(h, 0);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +483,24 @@ mod tests {
         assert!(
             age >= 0 && age <= 86_400,
             "今日零点应落在 0–24 小时前，实际 {age} 秒"
+        );
+    }
+
+    #[test]
+    fn auto_close_delay_is_within_sane_bounds() {
+        let secs = auto_close_delay().as_secs();
+        assert!(
+            (10..=3600).contains(&secs),
+            "自动关闭等待时间应在 10..=3600 秒内，实际 {secs}"
+        );
+        assert_eq!(DEFAULT_AUTO_CLOSE_SEC, 90);
+    }
+
+    #[test]
+    fn local_day_string_matches_today() {
+        assert_eq!(
+            local_day_string(),
+            chrono::Local::now().format("%Y-%m-%d").to_string()
         );
     }
 }

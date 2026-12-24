@@ -51,6 +51,36 @@ const TIMEZONE_ID: &str = "Asia/Shanghai";
 
 const NOT_LOGGED_IN_HINT: &str = "尚未导入 MiniMax 登录态；若已在 Chrome 登录 agent.minimax.cn，点「从 Chrome 导入登录」";
 const SESSION_DEAD_HINT: &str = "MiniMax 会话已失效，请在 Chrome 里重新登录 agent.minimax.cn 后再导入一次";
+/// 签到后状态面板同步延迟的轮询参数（最多等约 6 秒）。
+const STATUS_SYNC_MAX_POLLS: u32 = 4;
+const STATUS_SYNC_POLL_MS: u64 = 1500;
+
+/// 余额口径：本轮已领取（status=3）的天数积分之和（含 bonus_points）。
+/// 面板给的就是签到累计额度，不是现金钱包余额。
+fn claimed_balance(days: &Value) -> f64 {
+    days.as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter(|d| d.get("status").and_then(Value::as_i64) == Some(3))
+                .map(|d| {
+                    let points = d.get("points").and_then(Value::as_i64).unwrap_or(0);
+                    let bonus = d.get("bonus_points").and_then(Value::as_i64).unwrap_or(0);
+                    points + bonus
+                })
+                .sum::<i64>() as f64
+        })
+        .unwrap_or(0.0)
+}
+
+/// 面板是否仍把今天标为「可领」(status=2)——刚签到完服务端尚未同步时会这样。
+fn panel_still_claimable_today(days: &Value) -> bool {
+    days.as_array().map(|arr| {
+        arr.iter().any(|d| {
+            d.get("is_today").and_then(Value::as_bool).unwrap_or(false)
+                && d.get("status").and_then(Value::as_i64) == Some(2)
+        })
+    }).unwrap_or(false)
+}
 
 fn app_data_dir() -> Option<PathBuf> {
     let appdata = std::env::var("APPDATA").ok()?;
@@ -479,19 +509,19 @@ impl ProductAdapter for MinimaxAdapter {
     }
 
     async fn fetch_credits(&self) -> Result<CreditsSnapshot, AdapterError> {
-        let days = self.panel().await?;
-        // 余额口径：本轮已领取（status=3）的天数积分之和 —— 面板给的就是签到进度。
-        let balance = days
-            .as_array()
-            .map(|arr| {
-                arr.iter()
-                    .filter(|d| d.get("status").and_then(Value::as_i64) == Some(3))
-                    .filter_map(|d| d.get("points").and_then(Value::as_i64))
-                    .sum::<i64>() as f64
-            })
-            .unwrap_or(0.0);
+        let mut days = self.panel().await?;
+        // 签到成功后 5~10 秒内 /signin/status 仍可能标今天为「可领」(status=2)，
+        // 此时直接汇总会把刚到账的 400 积分显示成 0.00。短暂轮询等状态同步，
+        // 只在「今天仍显示可领」时才等，正常刷新（status=3）零额外耗时。
+        for _ in 0..STATUS_SYNC_MAX_POLLS {
+            if !panel_still_claimable_today(&days) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(STATUS_SYNC_POLL_MS)).await;
+            days = self.panel().await?;
+        }
         Ok(CreditsSnapshot {
-            balance,
+            balance: claimed_balance(&days),
             today_used: 0.0,
             expiring_today: 0.0,
             expiring_tomorrow: 0.0,
@@ -682,6 +712,65 @@ mod tests {
         let r = a.query_sign_status().await;
         std::fs::remove_file(&p).ok();
         assert!(matches!(r, Err(AdapterError::Http(_))));
+    }
+
+    #[test]
+    fn claimed_balance_sums_claimed_days_with_bonus() {
+        let days = serde_json::json!([
+            {"day_no": 1, "status": 3, "points": 400, "bonus_points": 0},
+            {"day_no": 2, "status": 3, "points": 400, "bonus_points": 100},
+            {"day_no": 3, "status": 2, "points": 400, "bonus_points": 0},
+            {"day_no": 4, "status": 1, "points": 1000, "bonus_points": 0}
+        ]);
+        assert_eq!(claimed_balance(&days), 900.0);
+    }
+
+    #[test]
+    fn panel_still_claimable_today_detects_claim_sync_lag() {
+        let lagging = serde_json::json!([
+            {"day_no": 1, "status": 2, "points": 400, "is_today": true},
+            {"day_no": 2, "status": 1, "points": 400, "is_today": false}
+        ]);
+        let synced = serde_json::json!([
+            {"day_no": 1, "status": 3, "points": 400, "is_today": true},
+            {"day_no": 2, "status": 1, "points": 400, "is_today": false}
+        ]);
+        assert!(panel_still_claimable_today(&lagging));
+        assert!(!panel_still_claimable_today(&synced));
+    }
+
+    /// 端到端：首查 status=2（刚签到未同步），轮询后变 status=3 → 余额应是 400 而非 0
+    #[tokio::test]
+    async fn credits_wait_for_panel_sync_after_claim() {
+        let s = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/minimax-cloud/api/v1/signin/status"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"scene": 2, "days": [{
+                    "day_no": 1, "status": 2, "points": 400,
+                    "is_today": true, "bonus_points": 0
+                }]},
+                "base_resp": {"status_code": 0, "status_msg": "ok"}
+            })))
+            .up_to_n_times(1)
+            .mount(&s)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/minimax-cloud/api/v1/signin/status"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"scene": 2, "days": [{
+                    "day_no": 1, "status": 3, "points": 400,
+                    "is_today": true, "bonus_points": 0
+                }]},
+                "base_resp": {"status_code": 0, "status_msg": "ok"}
+            })))
+            .mount(&s)
+            .await;
+        let p = cred_path("credits-sync");
+        seed_cred(&p, "tok", "u1");
+        let r = adapter(&s.uri(), &p).fetch_credits().await;
+        std::fs::remove_file(&p).ok();
+        assert_eq!(r.unwrap().balance, 400.0);
     }
 
     /// 实况诊断：从 Chrome 导入，查状态，若未签则签到（幂等）
